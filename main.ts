@@ -20,6 +20,8 @@
 //     race guardrail (20 trades) without disturbing the core.
 //   - A sell is skipped unless the position is worth something; a buy
 //     unless the cash covers it. Every order caps slippage at 100 bps.
+//     A bar whose close is zero or negative is skipped for that symbol
+//     (it would divide by zero in qtyFor and poison the SMA).
 //     Nothing trades during warm-up.
 //
 // Dev-window validation (kit grade-local, process driver): net PnL +$8.75
@@ -88,7 +90,9 @@ await runBars({
     if (barCount === 1) {
       for (const symbol of SYMBOLS) {
         const bar = batch.bars.find((b) => b.symbol === symbol);
-        if (bar !== undefined) assets.get(symbol)!.closes.push(BigInt(bar.c));
+        // Same malformed-bar guard as the main loop: never seed the SMA
+        // with a zero or negative close.
+        if (bar !== undefined && BigInt(bar.c) > 0n) assets.get(symbol)!.closes.push(BigInt(bar.c));
         buyNotional(symbol, ALLOC);
       }
       return orders;
@@ -98,6 +102,11 @@ await runBars({
       const bar = batch.bars.find((b) => b.symbol === symbol);
       if (bar === undefined) continue;
       const close = BigInt(bar.c);
+      // Robustness: a zero or negative close would divide by zero in qtyFor
+      // and poison the SMA, so skip this symbol for this batch only. Bars
+      // carry no volume, so a bad close is the only malformed-bar case;
+      // flat bars (open == close) are normal and still trade.
+      if (close <= 0n) continue;
       const st = assets.get(symbol)!;
       st.closes.push(close);
       if (st.closes.length > SMA_BARS) st.closes.shift();
